@@ -1,0 +1,67 @@
+{
+  "version": "3.0.0",
+  "resources": [
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/flat/",
+      "@type": "PackageBaseAddress/3.0.0",
+      "comment": "restore 用的下载地址"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/search",
+      "@type": "SearchQueryService",
+      "comment": "由 Worker 提供的搜索"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/search",
+      "@type": "SearchQueryService/3.0.0-beta",
+      "comment": "由 Worker 提供的搜索"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/search",
+      "@type": "SearchQueryService/3.0.0-rc",
+      "comment": "由 Worker 提供的搜索"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/autocomplete",
+      "@type": "SearchAutocompleteService"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/autocomplete",
+      "@type": "SearchAutocompleteService/3.0.0-beta"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/autocomplete",
+      "@type": "SearchAutocompleteService/3.0.0-rc"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl",
+      "comment": "包元数据 (VS 详情页)"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl/3.0.0-beta",
+      "comment": "包元数据 (VS 详情页)"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl/3.0.0-rc",
+      "comment": "包元数据 (VS 详情页)"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl/3.4.0",
+      "comment": "包元数据 (VS 详情页)"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl/3.6.0",
+      "comment": "包元数据 (VS 详情页)"
+    },
+    {
+      "@id": "https://nuget-mirror.yume-hatsuyuki.moe/v3/registration/",
+      "@type": "RegistrationsBaseUrl/Versioned",
+      "comment": "包元数据 (VS 详情页)"
+    }
+  ]
+}
