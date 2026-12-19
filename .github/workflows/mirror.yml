@@ -74,7 +74,7 @@ jobs:
             git fetch origin main
             git rebase origin/main
           done
-          [ "$ok" = 1 ] || { echo "::error::推送到 main 失败 (检查 Settings -> Actions -> General -> Workflow permissions 是否为 Read and write, 以及 main 是否有分支保护)"; exit 1; }
+          [ "$ok" = 1 ] || { echo "::error::推送到 main 失败 (多半是 main 的分支保护或规则集拦住了 github-actions[bot])"; exit 1; }
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
   publish:

@@ -39,11 +39,12 @@ packages.txt ──push──▶ mirror.yml ──▶ nupkg-packages/ ──comm
 
 ### 1. GitHub
 
-Settings → Actions → General → Workflow permissions，选 **Read and write permissions**。
+不需要改 Settings 里的 Workflow permissions。`mirror.yml` 和 `publish.yml` 已经在 YAML 里声明了 `permissions: contents: write`，这个声明优先于仓库或组织的默认值，所以默认设置保持只读也能正常提交和推送。
 
-仓库属于组织时，组织层面（Organization settings → Actions → General）的策略可能覆盖仓库设置，若 Actions 提示没有写权限，先检查那里。
+只有两种情况会挡住它：
 
-`main` 如果开了分支保护，需要允许 `github-actions[bot]` 直接推送，否则 `mirror.yml` 无法提交。
+- `main` 开了分支保护或规则集：需要允许 `github-actions[bot]` 直接推送（或加入绕过名单），否则 `mirror.yml` 无法提交。`deploy` 分支不要加保护，它每次都是强制推送。
+- 组织限制了可用的 Actions：本仓库只用 GitHub 官方的 `actions/checkout` 和 `actions/setup-dotnet`。
 
 ### 2. Cloudflare
 
@@ -157,7 +158,7 @@ Actions → Verify mirror → Run workflow。它只用部署好的镜像源（�
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| Fetch packages 的"提交到 main"步骤失败 | 没有写权限：检查 Workflow permissions（含组织层面的策略）和 `main` 的分支保护 |
+| Fetch packages 的"提交到 main"步骤失败 | 多半是 `main` 的分支保护或规则集拦住了 `github-actions[bot]`，见上面「一次性设置」 |
 | Publish feed 报"需要 https:// 开头的站点根URL" | 仓库 Variables 里的 `SITE_URL` 没写 `https://` |
 | Publish feed 因超过 25 MiB 失败 | 单个文件上限 25 MiB，超过的包需要从 `nupkg-packages/` 删掉，或改用 R2 |
 | Cloudflare 提示找不到 `deploy` 分支 | 还没有运行过 Publish feed，先手动运行一次 |
