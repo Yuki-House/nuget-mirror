@@ -1,70 +1,73 @@
 # nuget-mirror
 
-自托管的 NuGet 镜像源。在 GitHub 网页上写几行 `dotnet add package`，Actions 自动从在线源拉取这些包和全部依赖，合并进仓库，Cloudflare 再把它发布成一个可直接用于 `dotnet restore` 的 NuGet 源。
+自托管的 NuGet 镜像源。在 GitHub 网页上写几行 `dotnet add package`，Actions 自动从在线源拉取这些包和全部依赖，生成静态 NuGet v3 源并发布到 Cloudflare，得到一个可直接用于 `dotnet restore` 的源：
 
 ```
-packages.txt ──push──▶ GitHub Actions ──▶ nupkg-packages/ ──merge to main──▶ Cloudflare 构建部署
- (网页上编辑)          拉包 + 全部依赖      (自动 PR 并合并)                    生成 v3 JSON 并发布
+https://nuget-mirror.yume-hatsuyuki.moe/v3/index.json
 ```
+
+## 工作流程
+
+```
+packages.txt ──push──▶ mirror.yml ──▶ nupkg-packages/ ──commit to main──▶ publish.yml ──▶ deploy 分支 ──▶ Cloudflare
+ (网页上编辑)         拉包 + 全部依赖    (合并, 只增不删)                    gen_feed.py 生成 v3 源     (单提交,强推)   wrangler deploy
+```
+
+全部构建都在 GitHub Actions 里完成，Cloudflare 只负责把 `deploy` 分支的内容部署出去，不运行任何构建命令。
 
 ## 仓库结构
 
 | 路径 | 作用 |
-|---|---|
+| --- | --- |
 | `packages.txt` | 要拉取的包清单，一行一条 `dotnet add package` |
 | `nupkg-packages/` | 镜像的实际内容，所有 `.nupkg` 都在这里 |
-| `gen_feed.py` | 由 Cloudflare 构建时运行，把 `nupkg-packages/` 生成静态 NuGet v3 源 |
-| `wrangler.jsonc` | Cloudflare 部署配置，指定发布 `public/` 目录 |
-| `scripts/prepare.sh` | 把 `packages.txt` 转成临时项目，供两个工作流共用 |
-| `.github/workflows/mirror.yml` | 拉包并提交的工作流 |
+| `gen_feed.py` | 把 `nupkg-packages/` 生成静态 NuGet v3 源（restore、包元数据、搜索索引） |
+| `src/worker.js` | Worker，只处理 `/v3/search` 和 `/v3/autocomplete`，数据来自生成的 `search-index.json` |
+| `wrangler.jsonc` | Cloudflare 部署配置：静态资源目录 `./public` + 上述 Worker |
+| `scripts/prepare.sh` | 把 `packages.txt` 转成临时项目，供 `mirror.yml` 和 `verify.yml` 共用 |
+| `.github/workflows/mirror.yml` | 拉包并提交到 `main`，有变化时调用 `publish.yml` |
+| `.github/workflows/publish.yml` | 生成静态源，整理后强制推送到 `deploy` 分支 |
 | `.github/workflows/verify.yml` | 手动运行，验证镜像是否完整 |
 | `NuGet.Config.example` | 使用镜像的配置示例 |
+
+分支说明：
+
+- `main`：源码、包清单和 `nupkg-packages/`，日常只改这里。
+- `deploy`：由 `publish.yml` 自动生成，只有一个提交，每次发布都会被强制覆盖，**不要手动修改**。其中的 `.nupkg` 与 `main` 里的是同一份内容，Git 会按内容去重，不会让仓库体积翻倍。
 
 ## 一次性设置
 
 ### 1. GitHub
 
-Settings → Actions → General → Workflow permissions：
+Settings → Actions → General → Workflow permissions，选 **Read and write permissions**。
 
-- 选 **Read and write permissions**
-- 勾选 **Allow GitHub Actions to create and approve pull requests**
+仓库属于组织时，组织层面（Organization settings → Actions → General）的策略可能覆盖仓库设置，若 Actions 提示没有写权限，先检查那里。
 
-不想用 PR 的话，在 Settings → Secrets and variables → Actions → Variables 新增 `DIRECT_COMMIT`，值填 `true`，工作流会直接提交到 `main`。
+`main` 如果开了分支保护，需要允许 `github-actions[bot]` 直接推送，否则 `mirror.yml` 无法提交。
 
-没开启 PR 权限时，工作流会自动改为直接提交，并在运行页给出一条黄色警告，镜像仍然会更新。
+### 2. Cloudflare
 
-### 2. `wrangler.jsonc`
-
-仓库根目录需要这个文件，`name` 必须与 Cloudflare 里的项目名称完全一致：
-
-```jsonc
-{
-  "name": "nuget-mirror",
-  "compatibility_date": "2026-09-01",
-  "assets": { "directory": "./public" }
-}
-```
-
-### 3. Cloudflare
-
-Workers & Pages → Create → 连接 Git，选择本仓库。
+Workers & Pages → Create → 连接 Git，选择 `Yuki-House/nuget-mirror`（Cloudflare 的 GitHub App 需要已安装到 Yuki-House 组织）。
 
 | 字段 | 填写 |
-|---|---|
-| 项目名称 | `nuget-mirror`（与 `wrangler.jsonc` 的 `name` 一致） |
-| 构建命令 | `python3 gen_feed.py --out public nupkg-packages` |
+| --- | --- |
+| 项目名称 | `nuget-mirror`（必须与 `wrangler.jsonc` 的 `name` 一致） |
+| 生产分支 | **`deploy`**（不是 `main`） |
+| 构建命令 | 留空 |
 | 部署命令 | `npx wrangler deploy` |
-| 预览命令 | `npx wrangler preview`（保持默认） |
+| 启用预览构建 | **取消勾选**（`main` 等分支里没有 `public/`，预览构建只会失败） |
 
-在**构建变量**（不是运行时变量）里添加：
+`deploy` 分支要等第一次发布后才存在。首次设置的顺序：
 
-| 名称 | 值 |
-|---|---|
-| `SITE_URL` | 镜像对外的完整地址，例如 `https://nuget-mirror.xxx.workers.dev` 或你的自定义域名，必须 `https://` 开头 |
+1. 先在 Actions 页面手动运行一次 **Publish feed**，生成 `deploy` 分支。
+2. 再回到 Cloudflare 连接仓库，生产分支选 `deploy`。
+3. 自定义域名绑定在 Worker 上（Settings → Domains & Routes），与 Git 连接无关。重新连接仓库不会影响已有的域名绑定。
 
-构建报找不到 python 时，再加一个构建变量 `PYTHON_VERSION = 3.12`。
+不再需要 Cloudflare 的构建变量 `SITE_URL`，站点地址由 `publish.yml` 提供。
 
-`SITE_URL` 要手动填，因为 NuGet 要求服务索引里的 `@id` 是固定的绝对地址。如果还不知道最终地址，可以先填一个临时值部署一次，拿到真实地址后改掉 `SITE_URL` 再重新部署。
+### 3. 站点地址
+
+NuGet 要求服务索引里的 `@id` 是固定的绝对地址，`publish.yml` 默认使用 `https://nuget-mirror.yume-hatsuyuki.moe`。换域名时，在仓库 Settings → Secrets and variables → Actions → Variables 新增 `SITE_URL`（必须 `https://` 开头），再运行一次 **Publish feed**。
 
 ## 日常使用
 
@@ -81,29 +84,30 @@ dotnet add package BepInEx.Core --version 5.4.21
 
 规则：
 
-- 一行一条，只识别 `dotnet add package ...` 开头的行，其他内容会报错
-- `#` 开头是注释，空行忽略
-- 支持 `--version`、`--prerelease` 等参数
-- 包不支持 `frameworks` 里的某个框架时，在行尾加 `--skip-framework <框架>`（多个用逗号分隔），例如：
+- 一行一条，只识别 `dotnet add package` 开头的行，其他内容会报错。
+- `#` 开头是注释，空行忽略。
+- 支持 `--version`、`--prerelease` 等参数。
+- 某个包不支持其中某个目标框架时，在行尾加 `--skip-framework <框架>`（多个用逗号分隔），该包就只在其他框架下引用：
+
   ```
   dotnet add package BepInEx.AssemblyPublicizer --version 0.4.3 --skip-framework net35
   ```
-  不加的话，只要有一个框架不兼容，整个镜像的还原都会失败（NU1202）
-- 目标框架在这一行设置，依赖会按这些框架解析：
+
+- 目标框架在这一行设置，依赖会按这些框架解析，只用其中一部分的话，删掉不需要的，镜像会小很多：
+
   ```
   # frameworks: netstandard2.0;net35;net472
   ```
-  只用其中一个框架的话，删掉另外几个，镜像会小很多
 
-提交后 Actions 自动运行，拉取包和它们的全部依赖，合并进 `nupkg-packages/`，自动建 PR 并合并，Cloudflare 随后重新部署。一般一两分钟内完成。
+提交后 Actions 会自动：拉取包和全部依赖 → 合并进 `nupkg-packages/` → 提交到 `main` → 生成静态源并发布到 `deploy` 分支 → Cloudflare 部署。一般几分钟内完成。
 
 ### 删除包
 
-在 `nupkg-packages/` 里直接删除对应的 `.nupkg` 文件并提交，Cloudflare 会自动重建。同时把 `packages.txt` 里对应的行删掉，否则下次修改 `packages.txt` 时，这个包会被重新拉回来。
+在 `nupkg-packages/` 里直接删除对应的 `.nupkg` 文件并提交，会自动重新发布。同时把 `packages.txt` 里对应的行删掉，否则下次修改 `packages.txt` 时，这个包会被重新拉回来。
 
 ### 手动补充包
 
-网页上 Add file → Upload files，传到 `nupkg-packages/`。文件名无所谓，`gen_feed.py` 读取的是包内的 `.nuspec`。
+网页上 Add file → Upload files，传到 `nupkg-packages/`，提交后会自动重新发布。文件名无所谓，`gen_feed.py` 读取的是包内的 `.nuspec`。
 
 ### 合并规则
 
@@ -132,34 +136,46 @@ dotnet add package BepInEx.Core --version 5.4.21
 
 验证：
 
-```powershell
+```
 dotnet nuget locals all --clear
 dotnet restore -v n
 ```
 
 ### 验证镜像是否完整
 
-Actions → Verify mirror → Run workflow。它只用你部署好的镜像源（不含 nuget.org 和 BepInEx）在干净环境里还原一次 `packages.txt` 里的所有包，通过就说明镜像完整。需要先在仓库 Variables 里设置 `SITE_URL`。
+Actions → Verify mirror → Run workflow。它只用部署好的镜像源（不含 nuget.org 和 BepInEx）在干净环境里还原一次 `packages.txt` 里的所有包，通过就说明镜像完整。
+
+## 手动触发
+
+| 工作流 | 什么时候手动运行 |
+| --- | --- |
+| Fetch packages | 想重新拉取全部包（比如上游修复了依赖） |
+| Publish feed | 首次设置、修改了 `SITE_URL`，或想不改内容直接重新发布 |
+| Verify mirror | 发布后检查镜像是否完整 |
 
 ## 常见问题
 
 | 现象 | 原因与处理 |
-|---|---|
-| Actions 的"提交"步骤失败 | 多半是没开启 PR 权限，见上面 GitHub 设置。现在会自动降级为直接提交 |
-| Cloudflare 报 `Could not detect a directory containing static files` | 仓库缺少 `wrangler.jsonc`，或构建命令为空，`public/` 没有生成 |
+| --- | --- |
+| Fetch packages 的"提交到 main"步骤失败 | 没有写权限：检查 Workflow permissions（含组织层面的策略）和 `main` 的分支保护 |
+| Publish feed 报"需要 https:// 开头的站点根URL" | 仓库 Variables 里的 `SITE_URL` 没写 `https://` |
+| Publish feed 因超过 25 MiB 失败 | 单个文件上限 25 MiB，超过的包需要从 `nupkg-packages/` 删掉，或改用 R2 |
+| Cloudflare 提示找不到 `deploy` 分支 | 还没有运行过 Publish feed，先手动运行一次 |
+| Cloudflare 报 `Could not detect a directory containing static files` | 生产分支选成了 `main`，应为 `deploy` |
 | Cloudflare 报项目名称不匹配 | `wrangler.jsonc` 的 `name` 与 Cloudflare 项目名称不一致 |
-| 构建日志提示需要 `https://` 开头的站点根 URL | `SITE_URL` 没加在构建变量里，或没写 `https://` |
-| 构建日志提示 `python3: not found` | 在构建变量里加 `PYTHON_VERSION = 3.12` |
+| `main` 推送后 Cloudflare 出现失败的预览构建 | 在 Worker 的 Builds 设置里取消「启用预览构建」 |
 | `dotnet nuget list source` 里源显示"已禁用" | 本地 `NuGet.Config` 缺少 `<disabledPackageSources><clear />` |
 | restore 报 `NU1101`（找不到包） | 镜像里缺这个包或它的依赖，补进 `packages.txt` 后重新运行，用 Verify mirror 检查 |
-| Actions 报 `NU1202`（包不兼容某个框架，如 `not compatible with net35`） | 该包不支持 `frameworks` 里的这个框架。在 `packages.txt` 对应行末尾加 `--skip-framework <框架>` |
-| restore 报 `Unable to load the service index` | `SITE_URL` 对应的地址打不开，浏览器先访问 `/v3/index.json` 看能否看到 JSON |
-| 部署失败，提示文件过大 | 单个文件上限 25 MiB，超过的包需要改用 R2 |
+| restore 报 `Unable to load the service index` | 站点地址打不开，浏览器先访问 `/v3/index.json` 看能否看到 JSON |
 | 某个旧版本又出现了 | 它还在 `packages.txt` 里，把对应的行也删掉 |
 
 ## 限制
 
-- 只支持 restore，不提供搜索和发布接口。
+- 只支持 restore 和搜索，不提供发布接口。搜索由 Worker 实现，仅覆盖镜像内已有的包，下载量固定为 0。
 - 静态托管，更新有几十秒到几分钟的延迟，另外 JSON 文件带 60 秒缓存。
-- 国内访问 `*.workers.dev` 可能不稳定，绑定自定义域名通常会好很多，绑定后记得同步修改 `SITE_URL` 并重新部署。
-- 提交记录会随包的增加而变大。包不多时没有影响。
+- 国内访问 `*.workers.dev` 可能不稳定，绑定自定义域名通常会好很多。
+- `main` 的提交记录会随包的增加而变大，包不多时没有影响。
+
+## 许可
+
+GPL-3.0，见 [LICENSE](LICENSE)。

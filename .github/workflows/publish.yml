@@ -1,0 +1,67 @@
+name: Publish feed
+
+# 用 gen_feed.py 把 nupkg-packages/ 生成静态 NuGet v3 源,
+# 连同 Worker (src/worker.js) 和 wrangler.jsonc 一起整理成一个只有一次提交的 deploy 分支。
+# Cloudflare 的生产分支设为 deploy, 构建命令留空, 部署命令 npx wrangler deploy。
+#
+# 触发: nupkg-packages/ 或 gen_feed.py / src / wrangler.jsonc 有改动 (含手动删除/上传 .nupkg);
+#       mirror.yml 拉包提交后会直接调用本工作流 (GITHUB_TOKEN 的提交不会触发 push 事件)。
+on:
+  push:
+    branches: [main]
+    paths:
+      - nupkg-packages/**
+      - gen_feed.py
+      - src/**
+      - wrangler.jsonc
+      - .github/workflows/publish.yml
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-feed
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 镜像对外的完整地址。想换域名时, 在仓库 Variables 里设置 SITE_URL 即可
+      SITE_URL: ${{ vars.SITE_URL || 'https://nuget-mirror.yume-hatsuyuki.moe' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 生成静态源
+        run: python3 gen_feed.py --out public nupkg-packages
+
+      - name: 推送到 deploy 分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          src_sha="$(git rev-parse --short HEAD)"
+          d="$(mktemp -d)"
+          cp -r public src wrangler.jsonc "$d/"
+          cat > "$d/README.md" <<'EOT'
+          # deploy 分支
+
+          此分支由 GitHub Actions (publish.yml) 自动生成并强制推送, 每次只有一个提交。
+          Cloudflare 监听这个分支部署, 请不要手动修改, 修改会在下次发布时被覆盖。
+          源码和说明在 main 分支。
+          EOT
+          cd "$d"
+          git init -q -b deploy
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "deploy: main@${src_sha}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin deploy
+          echo "### 已发布 main@${src_sha} 到 deploy 分支" >> "$GITHUB_STEP_SUMMARY"
+          echo "站点地址: ${SITE_URL}" >> "$GITHUB_STEP_SUMMARY"

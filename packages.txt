@@ -1,7 +1,7 @@
 # ============================================================
 # 在这里一行一个写命令, 提交后 GitHub Actions 会自动:
 #   1) 从在线源(nuget.org + BepInEx)拉取这些包及其全部依赖
-#   2) 合并进仓库的 nupkg-packages/ (自动提 PR 并合并), Cloudflare 随后自动部署
+#   2) 合并进仓库的 nupkg-packages/ 并提交到 main, 再自动发布到 deploy 分支, Cloudflare 随后自动部署
 # 只识别 "dotnet add package ..." 开头的行, # 开头是注释。
 # 支持 --version / --prerelease 等参数。
 # ============================================================

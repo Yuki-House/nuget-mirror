@@ -22,11 +22,8 @@ ap.add_argument("srcs", nargs="+")
 a = ap.parse_args()
 
 base = (a.base or os.environ.get("SITE_URL", "")).strip().rstrip("/")
-if not base and os.environ.get("CF_PAGES_URL") and os.environ.get("CF_PAGES_BRANCH", "main") not in ("main", "master"):
-    base = os.environ["CF_PAGES_URL"].rstrip("/")  # 仅给预览分支兜底
-    print(f"提示: 预览构建, 使用 CF_PAGES_URL = {base}")
 if not base.startswith("https://"):
-    sys.exit("错误: 需要 https:// 开头的站点根URL: 请在 Cloudflare 的【构建】变量里设置 SITE_URL")
+    sys.exit("错误: 需要 https:// 开头的站点根URL: 请用 --base 参数或环境变量 SITE_URL 指定")
 out = Path(a.out)
 
 def norm(v):
